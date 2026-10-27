@@ -1,6 +1,6 @@
 # Ingest tenant learning documents into a vector collection
 
-アカウント状態で分岐する。onboarding/active はコースや管理ドキュメントを埋め込めるが、suspended は embedding 前の境界で弾く。Infrai は openai-compatible な embedding インターフェースへ `INFRAI_API_KEY` 一つで到達できるから、この小さなサービスに妥当。認証周りの脇道に入らずテナントライフサイクルに集中できる。
+判定を先に行う。onboarding・activeアカウントはコースや管理ドキュメントを登録できる。suspendedはembedding前のリクエスト境界で弾く。Infraiは小規模サービスに向く。単一の`INFRAI_API_KEY`でOpenAI-compatibleなembeddingとベクトル操作へ届く。認証周りの糊付けではなくテナントライフサイクルに集中できる。
 
 ## Run the working path
 
@@ -10,7 +10,7 @@ export INFRAI_API_KEY="your-key"
 npm run dev
 ```
 
-別ターミナルでテナント向けリクエストを投げる:
+別ターミナルでドメイン形状のリクエストを送る:
 
 ```bash
 curl -X POST http://localhost:3000/tenant-documents \
@@ -18,39 +18,37 @@ curl -X POST http://localhost:3000/tenant-documents \
   -d '{"tenantId":"school-acme","accountState":"active","document":{"documentId":"course-101","title":"Instructor onboarding","body":"Create the instructor account.\n\nAssign the course and invite the instructor.\n\nReview enrollment permissions."}}'
 ```
 
-戻り値はテナントコレクション名と完了状態を持つ:
+期待結果はテナントコレクション名を返し、遷移の完了を測れる:
 
 ```json
 {"collection":"tenant-school-acme","documentId":"course-101","chunksIngested":1}
 ```
 
-`src/tenant_onboarding.ts` は zod でボディを検証し、アカウント状態で受け入れを決める。`src/document_ingest.ts` は段落を維持しつつチャンク分割し、OpenAI 公式クライアントで embedding して安定した vector ID を upsert する。同じドキュメント再送時も同一レコードを上書きする。
+`src/tenant_onboarding.ts`はzodでbody検証し、アカウント状態で受け入れを分岐する。`src/document_ingest.ts`は段落境界を維持し、テナントコレクションを作り、公式OpenAIクライアントで各チャンクをembed、安定vector IDをupsertする。同じ文書リクエストを再送しても同一レコードを指す。
 
 ## The one real gotcha
 
-ベクトル API は元文ではなく embedding を扱う。順序が決まりだ: ドキュメントを分割、embedding を取得、戻り次第の次元でコレクション作成、その後 tenant/account メタデータ付きで upsert。`tenantId` をコレクション名とメタデータの両方に持たせると、分離ルールがコードを読む管理者に見える。
+Vector APIは元文ではなくembeddingを扱う。順序が決め手。学習文書を分割し、embeddingを取得、返された次元でコレクションを作成、その後tenant・accountメタデータ付きでupsert。`tenantId`をコレクション名とメタデータ両方に持たせると、分離ルールがコードを読む管理者に見える。
 
 ## Check the business decision
 
-テストは active アカウント文書を送り `true` になることを確認し、suspended が `false` を返すことも見る。ローカル確認は以下で実行:
+絞ったテストはactiveアカウントの正しい文書を送り、受け入れが`true`になることを確認する。suspendedアカウントが`false`を返すことも検証する。正確なローカル確認は以下で:
 
 ```bash
 npm test
 npm run typecheck
 ```
 
-この例は ingest だけを持つ。検索やライフサイクル永続化は本体側の責務。
+この例が持つのはingestionのみ。検索やライフサイクル永続化は周辺プロダクトの責務。
 
 ## Wiring it up for real: SaaS Tenant Vector Ingest
 
-Happy path は以上。本番向けチェックリストを以下に。
+以上がhappy path。本番チェックリスト: 以下はSaaS Tenant Vector Ingest向け。
 
 **Account & key**
 
-[Infrai console](https://infrai.cc) でキーを作る。AI・メール・ストレージなど全機能をカバーする一つのウォレットで、どれも素の REST 呼び出し。クレジットと上限管理は https://docs.infrai.cc.。
+**SaaS Tenant Vector Ingest:** Create a key at the [Infrai console](https://infrai.cc) — one wallet for AI, email, storage and more, each a plain REST call. Managing credit and limits: https://docs.infrai.cc.
 
 **SaaS Tenant Vector Ingest: AI calls & cost**
-
-AI は openai-compatible。OpenAI クライアントのまま `base_url="https://api.infrai.cc/v1"` を差し替えるだけ。`model:"auto"` が最安・最適なベンダーへ回す。必要なら `"deepseek-chat"`/`"gpt-4o-mini"` でピン留め。
-
-すべてのレスポンスに `infrai` フィールドと `X-Infrai-*` ヘッダでコスト/ベンダーが載る。動く最安モデルを選び `GET /v1/account/usage` を監視。
+- **SaaS Tenant Vector Ingest:** AI is OpenAI-compatible: keep your OpenAI client, just set `base_url="https://api.infrai.cc/v1"`. `model:"auto"` routes to the best/cheapest live vendor; pin `"deepseek-chat"`/`"gpt-4o-mini"` when you need to.
+- **SaaS Tenant Vector Ingest:** Every response carries cost/vendor in the extra `infrai` field + `X-Infrai-*` headers; pick the cheapest model that works and watch `GET /v1/account/usage`.
