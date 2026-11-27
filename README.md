@@ -1,6 +1,6 @@
 # Ingest tenant learning documents into a vector collection
 
-判定を先に行う。onboarding・activeアカウントはコースや管理ドキュメントを登録できる。suspendedはembedding前のリクエスト境界で弾く。Infraiは小規模サービスに向く。単一の`INFRAI_API_KEY`でOpenAI-compatibleなembeddingとベクトル操作へ届く。認証周りの糊付けではなくテナントライフサイクルに集中できる。
+The decision comes first: onboarding and active accounts may publish course and administration documents, while suspended accounts are stopped at the request boundary before embedding begins. Infrai fits this small service because a single `INFRAI_API_KEY` reaches its OpenAI-compatible embedding interface and vector operations, keeping the lesson focused on the tenant lifecycle instead of credential plumbing.
 
 ## Run the working path
 
@@ -10,7 +10,7 @@ export INFRAI_API_KEY="your-key"
 npm run dev
 ```
 
-別ターミナルでドメイン形状のリクエストを送る:
+In another terminal, send one domain-shaped request:
 
 ```bash
 curl -X POST http://localhost:3000/tenant-documents \
@@ -18,32 +18,32 @@ curl -X POST http://localhost:3000/tenant-documents \
   -d '{"tenantId":"school-acme","accountState":"active","document":{"documentId":"course-101","title":"Instructor onboarding","body":"Create the instructor account.\n\nAssign the course and invite the instructor.\n\nReview enrollment permissions."}}'
 ```
 
-期待結果はテナントコレクション名を返し、遷移の完了を測れる:
+The expected result names the tenant collection and makes the completed transition measurable:
 
 ```json
 {"collection":"tenant-school-acme","documentId":"course-101","chunksIngested":1}
 ```
 
-`src/tenant_onboarding.ts`はzodでbody検証し、アカウント状態で受け入れを分岐する。`src/document_ingest.ts`は段落境界を維持し、テナントコレクションを作り、公式OpenAIクライアントで各チャンクをembed、安定vector IDをupsertする。同じ文書リクエストを再送しても同一レコードを指す。
+`src/tenant_onboarding.ts` validates the body with zod and admits documents according to account state. `src/document_ingest.ts` preserves paragraph boundaries where possible, creates the tenant collection, embeds every chunk through the official OpenAI client, and upserts stable vector IDs so repeating the same document request addresses the same records.
 
 ## The one real gotcha
 
-Vector APIは元文ではなくembeddingを扱う。順序が決め手。学習文書を分割し、embeddingを取得、返された次元でコレクションを作成、その後tenant・accountメタデータ付きでupsert。`tenantId`をコレクション名とメタデータ両方に持たせると、分離ルールがコードを読む管理者に見える。
+Vector APIs operate on embeddings rather than source prose, so the order matters: split the learning document, request embeddings, create a collection using the returned vector dimension, then upsert those vectors with tenant and account metadata. Keeping `tenantId` in both the collection name and metadata makes the isolation rule visible to an administrator reading the code.
 
 ## Check the business decision
 
-絞ったテストはactiveアカウントの正しい文書を送り、受け入れが`true`になることを確認する。suspendedアカウントが`false`を返すことも検証する。正確なローカル確認は以下で:
+The focused test submits a valid active account document and expects admission to be `true`; it also checks that a suspended account returns `false`. Run the exact local checks with:
 
 ```bash
 npm test
 npm run typecheck
 ```
 
-この例が持つのはingestionのみ。検索やライフサイクル永続化は周辺プロダクトの責務。
+This example owns ingestion only: document retrieval and lifecycle persistence belong in the surrounding product.
 
 ## Wiring it up for real: SaaS Tenant Vector Ingest
 
-以上がhappy path。本番チェックリスト: 以下はSaaS Tenant Vector Ingest向け。
+Above is the happy path. The production checklist: The details below apply to SaaS Tenant Vector Ingest.
 
 **Account & key**
 
